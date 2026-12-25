@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -11,6 +12,8 @@ import {
   businessMembers,
   businessModuleConfigurations,
   deviceSerials,
+  products,
+  variants,
   users,
 } from "../../infrastructure/database/schema";
 import {
@@ -289,19 +292,69 @@ export class BusinessService {
   }
 
   async registerDeviceSerial(businessId: string, dto: RegisterDeviceSerialDto) {
-    const [created] = await this.db.db
-      .insert(deviceSerials)
-      .values({
-        businessId,
-        variantId: dto.variantId,
-        serialNumber: dto.serialNumber?.trim() || null,
-        imei: dto.imei?.trim() || null,
-        warrantyMonths: dto.warrantyMonths ?? 0,
-        notes: dto.notes?.trim() || null,
-        status: "IN_STOCK",
-      })
-      .returning();
+    const serialNumber = dto.serialNumber?.trim() || null;
+    const imei = dto.imei?.trim() || null;
 
-    return created;
+    if (!serialNumber && !imei) {
+      throw new BadRequestException('Un numéro de série ou un IMEI est obligatoire');
+    }
+
+    if (imei && !/^\\d{15}$/.test(imei)) {
+      throw new BadRequestException('Un IMEI doit contenir exactement 15 chiffres');
+    }
+
+    const [variant] = await this.db.db
+      .select({
+        id: variants.id,
+        hasSerial: variants.hasSerial,
+        hasImei: variants.hasImei,
+      })
+      .from(variants)
+      .innerJoin(products, eq(variants.productId, products.id))
+      .where(and(
+        eq(variants.id, dto.variantId),
+        eq(variants.businessId, businessId),
+        eq(products.businessId, businessId),
+      ))
+      .limit(1);
+
+    if (!variant) {
+      throw new NotFoundException('Variante introuvable pour cette entreprise');
+    }
+
+    if (serialNumber && !variant.hasSerial) {
+      throw new BadRequestException('Cette variante n’est pas configurée pour le suivi par numéro de série');
+    }
+    if (imei && !variant.hasImei) {
+      throw new BadRequestException('Cette variante n’est pas configurée pour le suivi par IMEI');
+    }
+    if (variant.hasSerial && !serialNumber) {
+      throw new BadRequestException('Le numéro de série est obligatoire pour cette variante');
+    }
+    if (variant.hasImei && !imei) {
+      throw new BadRequestException('L’IMEI est obligatoire pour cette variante');
+    }
+
+    try {
+      const [created] = await this.db.db
+        .insert(deviceSerials)
+        .values({
+          businessId,
+          variantId: variant.id,
+          serialNumber,
+          imei,
+          warrantyMonths: dto.warrantyMonths ?? 0,
+          notes: dto.notes?.trim() || null,
+          status: 'IN_STOCK',
+        })
+        .returning();
+
+      return created;
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+        throw new ConflictException('Ce numéro de série ou IMEI est déjà enregistré dans cette entreprise');
+      }
+      throw error;
+    }
   }
 }
