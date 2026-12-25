@@ -316,7 +316,7 @@ export class BusinessService {
       throw new BadRequestException('Un numéro de série ou un IMEI est obligatoire');
     }
 
-    if (imei && !/^\\d{15}$/.test(imei)) {
+    if (imei && !/^\d{15}$/.test(imei)) {
       throw new BadRequestException('Un IMEI doit contenir exactement 15 chiffres');
     }
 
