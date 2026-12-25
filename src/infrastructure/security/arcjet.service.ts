@@ -24,7 +24,11 @@ export class ArcjetService implements OnModuleInit {
 
     if (key && key.trim()) {
       try {
-        const { default: arcjet, shield, detectBot, slidingWindow } = await (eval('import("@arcjet/node")') as Promise<any>);
+        // @arcjet/node is ESM-only while this application compiles to CommonJS.
+        // Keep native import() untransformed by TypeScript; a static import here
+        // would be emitted as require() and can fail during application startup.
+        const { default: arcjet, shield, detectBot, slidingWindow } =
+          await (eval('import("@arcjet/node")') as Promise<any>);
         this.aj = arcjet({
           key: key.trim(),
           characteristics: ['ip.src'],

@@ -35,6 +35,8 @@ export class ReportsService {
         saleId: sales.id,
         createdAt: sales.createdAt,
         total: sales.total,
+        subtotal: sales.subtotal,
+        discount: sales.discount,
         status: sales.status,
         productName: products.name,
         variantName: variants.name,
@@ -72,7 +74,8 @@ export class ReportsService {
       { header: 'SKU', key: 'sku', width: 15 },
       { header: 'Quantité', key: 'qty', width: 12 },
       { header: 'Prix Unitaire', key: 'unitPrice', width: 15 },
-      { header: 'Total Ligne', key: 'lineTotal', width: 15 },
+      { header: 'Remise répartie', key: 'discount', width: 16 },
+      { header: 'Total net ligne', key: 'lineTotal', width: 17 },
     ];
 
     sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -82,19 +85,46 @@ export class ReportsService {
       fgColor: { argb: 'FF4F46E5' },
     };
 
+    // Group rows per sale so the last line receives the rounding remainder.
+    // This guarantees that allocated discounts add up to the sale discount exactly.
+    const rowsBySale = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const group = rowsBySale.get(row.saleId) ?? [];
+      group.push(row);
+      rowsBySale.set(row.saleId, group);
+    }
+
     let totalGlobal = 0;
-    for (const r of rows) {
-      const lineTotal = Number(r.unitPrice) * r.quantity;
-      totalGlobal += lineTotal;
-      sheet.addRow({
-        saleId: r.saleId,
-        date: r.createdAt ? new Date(r.createdAt).toLocaleString('fr-FR') : '',
-        product: r.productName,
-        variant: r.variantName,
-        sku: r.sku,
-        qty: r.quantity,
-        unitPrice: Number(r.unitPrice),
-        lineTotal,
+    for (const saleRows of rowsBySale.values()) {
+      const grossSaleTotal = saleRows.reduce(
+        (sum, row) => sum + Number(row.unitPrice) * row.quantity,
+        0,
+      );
+      const saleDiscount = Number(saleRows[0]?.discount ?? 0);
+      let allocatedSoFar = 0;
+
+      saleRows.forEach((r, index) => {
+        const grossLineTotal = Number(r.unitPrice) * r.quantity;
+        const allocatedDiscount = index === saleRows.length - 1
+          ? Math.max(0, Math.round((saleDiscount - allocatedSoFar) * 100) / 100)
+          : grossSaleTotal > 0
+            ? Math.round((saleDiscount * grossLineTotal / grossSaleTotal) * 100) / 100
+            : 0;
+        allocatedSoFar += allocatedDiscount;
+
+        const lineTotal = Math.max(0, grossLineTotal - allocatedDiscount);
+        totalGlobal += lineTotal;
+        sheet.addRow({
+          saleId: r.saleId,
+          date: r.createdAt ? new Date(r.createdAt).toLocaleString('fr-FR') : '',
+          product: r.productName,
+          variant: r.variantName,
+          sku: r.sku,
+          qty: r.quantity,
+          unitPrice: Number(r.unitPrice),
+          discount: allocatedDiscount,
+          lineTotal,
+        });
       });
     }
 

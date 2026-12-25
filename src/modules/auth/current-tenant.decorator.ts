@@ -1,8 +1,8 @@
 import { createParamDecorator, ExecutionContext, UnauthorizedException } from "@nestjs/common";
 import { fromNodeHeaders } from "better-auth/node";
 import type { Request } from "express";
-import { auth } from "../../auth/auth";
-import { Tenant, UserRole } from "./tenant.type";
+import { auth, getBusinessMembershipRole } from "../../auth/auth";
+import { Tenant } from "./tenant.type";
 
 /**
  * Resolves the authenticated tenant context (userId, businessId, role).
@@ -22,7 +22,6 @@ export const CurrentTenant = createParamDecorator(async (_data: unknown, ctx: Ex
 
   const user = session.user as typeof session.user & {
     businessId?: string | null;
-    role?: UserRole;
   };
 
   if (!user.businessId) {
@@ -32,9 +31,17 @@ export const CurrentTenant = createParamDecorator(async (_data: unknown, ctx: Ex
     });
   }
 
+  const membershipRole = await getBusinessMembershipRole(user.id, user.businessId);
+  if (!membershipRole) {
+    throw new UnauthorizedException({
+      code: "BUSINESS_MEMBERSHIP_REQUIRED",
+      message: "Votre compte ne possède plus d'appartenance active à cette entreprise.",
+    });
+  }
+
   return {
     userId: user.id,
     businessId: user.businessId,
-    role: user.role ?? "OWNER",
+    role: membershipRole,
   };
 });

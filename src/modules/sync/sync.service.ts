@@ -1,13 +1,18 @@
-import { BadRequestException, ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
-import { and, eq, gt, or, sql } from 'drizzle-orm';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { and, eq, gte, gt, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../../infrastructure/database/database';
 import {
   customers,
+  deviceSerials,
   expenses,
   offlineOperationsLog,
   payments,
   products,
+  purchaseItems,
+  purchases,
   receivables,
+  returnItems,
+  returns,
   saleItems,
   sales,
   stock,
@@ -48,6 +53,10 @@ export class SyncService {
       );
 
     if (existing) {
+      if (existing.userId !== tenant.userId) {
+        throw new ConflictException('Cet appareil est déjà associé à un autre utilisateur de cette entreprise');
+      }
+
       const [updated] = await this.db.db
         .update(syncDevices)
         .set({
@@ -134,6 +143,9 @@ export class SyncService {
     const [
       customersList,
       suppliersList,
+      purchasesList,
+      returnsList,
+      deviceSerialsList,
       productsList,
       variantsList,
       salesList,
@@ -141,9 +153,13 @@ export class SyncService {
       paymentsList,
       expensesList,
       stockList,
+      stockMovementsList,
     ] = await Promise.all([
       this.db.db.select().from(customers).where(filterByDate(customers.createdAt, customers.updatedAt)),
       this.db.db.select().from(suppliers).where(filterByDate(suppliers.createdAt, suppliers.updatedAt)),
+      this.db.db.select().from(purchases).where(filterByDate(purchases.createdAt)),
+      this.db.db.select().from(returns).where(filterByDate(returns.createdAt)),
+      this.db.db.select().from(deviceSerials).where(filterByDate(deviceSerials.createdAt, deviceSerials.updatedAt)),
       this.db.db.select().from(products).where(filterByDate(products.createdAt, products.updatedAt)),
       this.db.db
         .select({
@@ -187,6 +203,7 @@ export class SyncService {
             ? and(eq(stock.businessId, tenant.businessId), gt(stock.updatedAt, sinceDate))
             : eq(stock.businessId, tenant.businessId),
         ),
+      this.db.db.select().from(stockMovements).where(filterByDate(stockMovements.createdAt)),
     ]);
 
     // Récupérer les sale_items associés aux ventes récupérées
@@ -203,11 +220,36 @@ export class SyncService {
         );
     }
 
+    const purchaseItemsList = purchasesList.length > 0
+      ? await this.db.db
+          .select()
+          .from(purchaseItems)
+          .where(sql`${purchaseItems.purchaseId} IN (${sql.join(
+            purchasesList.map((purchase) => sql`${purchase.id}::uuid`),
+            sql`, `,
+          )})`)
+      : [];
+
+    const returnItemsList = returnsList.length > 0
+      ? await this.db.db
+          .select()
+          .from(returnItems)
+          .where(sql`${returnItems.returnId} IN (${sql.join(
+            returnsList.map((returned) => sql`${returned.id}::uuid`),
+            sql`, `,
+          )})`)
+      : [];
+
     return {
       serverTimestamp: serverTimestamp.toISOString(),
       deltas: {
         customers: customersList,
         suppliers: suppliersList,
+        purchases: purchasesList,
+        purchaseItems: purchaseItemsList,
+        returns: returnsList,
+        returnItems: returnItemsList,
+        deviceSerials: deviceSerialsList,
         products: productsList,
         variants: variantsList,
         sales: salesList,
@@ -216,6 +258,7 @@ export class SyncService {
         payments: paymentsList,
         expenses: expensesList,
         stock: stockList,
+        stockMovements: stockMovementsList,
       },
     };
   }
@@ -227,6 +270,20 @@ export class SyncService {
    */
   async pushOfflineOperations(tenant: Tenant, dto: SyncPushDto) {
     const serverTimestamp = new Date();
+    const [registeredDevice] = await this.db.db
+      .select({ id: syncDevices.id })
+      .from(syncDevices)
+      .where(and(
+        eq(syncDevices.businessId, tenant.businessId),
+        eq(syncDevices.deviceId, dto.deviceId),
+        eq(syncDevices.userId, tenant.userId),
+      ))
+      .limit(1);
+
+    if (!registeredDevice) {
+      throw new ForbiddenException('Cet appareil doit être enregistré par cet utilisateur avant toute synchronisation');
+    }
+
     const results: Array<{ clientOperationId: string; status: 'COMMITTED' | 'REJECTED'; entityId?: string; error?: string }> = [];
 
     // Priorité des opérations pour respecter l'ordre d'intégrité relationnelle
@@ -363,7 +420,11 @@ export class SyncService {
                   throw new BadRequestException('Sale item unit prices must be finite non-negative numbers');
                 }
                 const [ownedVariant] = await operationTx
-                  .select({ id: variants.id })
+                  .select({
+                    id: variants.id,
+                    sellingPrice: variants.sellingPrice,
+                    purchasePrice: variants.purchasePrice,
+                  })
                   .from(variants)
                   .innerJoin(products, eq(variants.productId, products.id))
                   .where(and(
@@ -375,6 +436,17 @@ export class SyncService {
                 if (!ownedVariant) {
                   throw new BadRequestException('A sale item references a variant outside this business');
                 }
+
+                const submittedPriceCents = Math.round(Number(item.unitPrice) * 100);
+                const catalogPriceCents = Math.round(Number(ownedVariant.sellingPrice) * 100);
+                if (!Number.isSafeInteger(submittedPriceCents) || submittedPriceCents !== catalogPriceCents) {
+                  throw new ConflictException('Le prix du produit a changé depuis la vente hors ligne. Une validation manuelle est nécessaire.');
+                }
+
+                // Historical cost is always sourced from the server catalogue,
+                // never trusted from an offline client payload.
+                item.unitPrice = ownedVariant.sellingPrice;
+                item.costAtSale = ownedVariant.purchasePrice;
               }
 
               const [sale] = await operationTx
@@ -408,22 +480,24 @@ export class SyncService {
                     costAtSale: item.costAtSale ? item.costAtSale.toString() : null,
                   });
 
-                  // Décrémentation de stock (delta)
-                  await operationTx
-                    .insert(stock)
-                    .values({
-                      businessId: tenant.businessId,
-                      variantId: item.variantId,
-                      quantity: -item.quantity,
+                  // Décrémentation conditionnelle atomique : une opération hors ligne
+                  // ne peut ni créer un stock négatif ni consommer le stock d'un autre tenant.
+                  const [updatedStock] = await operationTx
+                    .update(stock)
+                    .set({
+                      quantity: sql`${stock.quantity} - ${item.quantity}`,
+                      updatedAt: new Date(),
                     })
-                    .onConflictDoUpdate({
-                      // variantId is the primary key of the stock table.
-                      target: stock.variantId,
-                      set: {
-                        quantity: sql`${stock.quantity} - ${item.quantity}`,
-                        updatedAt: new Date(),
-                      },
-                    });
+                    .where(and(
+                      eq(stock.variantId, item.variantId),
+                      eq(stock.businessId, tenant.businessId),
+                      gte(stock.quantity, item.quantity),
+                    ))
+                    .returning({ variantId: stock.variantId });
+
+                  if (!updatedStock) {
+                    throw new ConflictException('Stock insuffisant ou stock non initialisé pour une variante de cette vente');
+                  }
 
                   // Mouvement de stock d'audit
                   await operationTx.insert(stockMovements).values({

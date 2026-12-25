@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -11,6 +12,13 @@ import {
   businessMembers,
   businessModuleConfigurations,
   deviceSerials,
+  expenses,
+  payments,
+  products,
+  purchases,
+  receivables,
+  sales,
+  variants,
   users,
 } from "../../infrastructure/database/schema";
 import {
@@ -119,9 +127,79 @@ export class BusinessService {
       throw new NotFoundException("Entreprise introuvable");
     }
 
+    if (dto.sector !== undefined && dto.sector !== existing.sector) {
+      const activeActivities = await this.db.db
+        .select({ activity: businessActivities.activity })
+        .from(businessActivities)
+        .where(and(
+          eq(businessActivities.businessId, businessId),
+          eq(businessActivities.isActive, true),
+        ));
+
+      const activityValidation = validateActivitiesForSector(
+        dto.sector,
+        activeActivities.map((row) => row.activity),
+      );
+      if (!activityValidation.valid) {
+        throw new BadRequestException(
+          `Le changement de secteur rendrait ces activités incompatibles : ${activityValidation.invalidCodes.join(", ")}. Désactivez-les avant de changer de secteur.`,
+        );
+      }
+
+      const enabledModules = await this.db.db
+        .select({ module: businessModuleConfigurations.module })
+        .from(businessModuleConfigurations)
+        .where(and(
+          eq(businessModuleConfigurations.businessId, businessId),
+          eq(businessModuleConfigurations.isEnabled, true),
+        ));
+
+      const moduleByCode = new Map(BUSINESS_MODULES.map((definition) => [definition.code, definition] as const));
+      const incompatibleModules = enabledModules
+        .filter((row) => {
+          const definition = moduleByCode.get(row.module);
+          return !definition || (
+            definition.sectorCompatibility !== "ALL" &&
+            !definition.sectorCompatibility.includes(dto.sector!)
+          );
+        })
+        .map((row) => row.module);
+
+      if (incompatibleModules.length > 0) {
+        throw new BadRequestException(
+          `Le changement de secteur rendrait ces modules incompatibles : ${incompatibleModules.join(", ")}. Désactivez-les avant de changer de secteur.`,
+        );
+      }
+    }
+
     const updates: Partial<typeof businesses.$inferInsert> = {
       updatedAt: new Date(),
     };
+
+    if (
+      dto.currency !== undefined &&
+      dto.currency.trim().toUpperCase() !== existing.currency
+    ) {
+      const [salesRows, purchaseRows, paymentRows, receivableRows, expenseRows] = await Promise.all([
+        this.db.db.select({ id: sales.id }).from(sales).where(eq(sales.businessId, businessId)).limit(1),
+        this.db.db.select({ id: purchases.id }).from(purchases).where(eq(purchases.businessId, businessId)).limit(1),
+        this.db.db.select({ id: payments.id }).from(payments).where(eq(payments.businessId, businessId)).limit(1),
+        this.db.db.select({ id: receivables.id }).from(receivables).where(eq(receivables.businessId, businessId)).limit(1),
+        this.db.db.select({ id: expenses.id }).from(expenses).where(eq(expenses.businessId, businessId)).limit(1),
+      ]);
+
+      if (
+        salesRows.length > 0 ||
+        purchaseRows.length > 0 ||
+        paymentRows.length > 0 ||
+        receivableRows.length > 0 ||
+        expenseRows.length > 0
+      ) {
+        throw new BadRequestException(
+          "La devise ne peut plus être modifiée après la première opération commerciale ou financière. Les montants historiques doivent conserver leur devise d'origine.",
+        );
+      }
+    }
 
     if (dto.name !== undefined) updates.name = dto.name.trim();
     if (dto.currency !== undefined) updates.currency = dto.currency.trim().toUpperCase();
@@ -155,6 +233,10 @@ export class BusinessService {
     }
 
     const sector = (business.sector as BusinessSectorType) || BUSINESS_SECTORS.QUINCAILLERIE;
+
+    if (new Set(selectedActivities).size !== selectedActivities.length) {
+      throw new BadRequestException("Une activité ne peut apparaître qu'une seule fois dans la requête");
+    }
 
     // Validation de compatibilité avec le secteur de l'entreprise
     const validation = validateActivitiesForSector(sector, selectedActivities);
@@ -220,41 +302,58 @@ export class BusinessService {
     const [business] = await this.db.db
       .select()
       .from(businesses)
-      .where(eq(businesses.id, businessId));
+      .where(eq(businesses.id, businessId))
+      .limit(1);
 
     if (!business) {
       throw new NotFoundException("Entreprise introuvable");
     }
 
-    for (const item of modules) {
-      const [existing] = await this.db.db
-        .select()
-        .from(businessModuleConfigurations)
-        .where(
-          and(
-            eq(businessModuleConfigurations.businessId, businessId),
-            eq(businessModuleConfigurations.module, item.module),
-          ),
-        );
+    const moduleByCode = new Map(BUSINESS_MODULES.map((definition) => [definition.code, definition] as const));
+    const submittedCodes = modules.map((item) => item.module);
+    if (new Set(submittedCodes).size !== submittedCodes.length) {
+      throw new BadRequestException("Un même module ne peut pas apparaître plusieurs fois dans la requête");
+    }
 
-      if (existing) {
-        await this.db.db
-          .update(businessModuleConfigurations)
-          .set({
-            isEnabled: item.isEnabled,
-            settings: item.settings ?? existing.settings,
-            updatedAt: new Date(),
-          })
-          .where(eq(businessModuleConfigurations.id, existing.id));
-      } else {
-        await this.db.db.insert(businessModuleConfigurations).values({
-          businessId,
-          module: item.module,
-          isEnabled: item.isEnabled,
-          settings: item.settings ?? {},
-        });
+    for (const item of modules) {
+      const definition = moduleByCode.get(item.module);
+      if (!definition) {
+        throw new BadRequestException(`Module inconnu : ${item.module}`);
+      }
+      if (
+        item.isEnabled &&
+        definition.sectorCompatibility !== "ALL" &&
+        !definition.sectorCompatibility.includes(business.sector as BusinessSectorType)
+      ) {
+        throw new BadRequestException(`Le module ${item.module} n'est pas compatible avec le secteur ${business.sector}`);
       }
     }
+
+    // Apply the whole configuration atomically. The composite unique index is
+    // the conflict target, so concurrent updates cannot create duplicate rows.
+    await this.db.db.transaction(async (tx) => {
+      for (const item of modules) {
+        await tx
+          .insert(businessModuleConfigurations)
+          .values({
+            businessId,
+            module: item.module,
+            isEnabled: item.isEnabled,
+            settings: item.settings ?? {},
+          })
+          .onConflictDoUpdate({
+            target: [
+              businessModuleConfigurations.businessId,
+              businessModuleConfigurations.module,
+            ],
+            set: {
+              isEnabled: item.isEnabled,
+              ...(item.settings !== undefined ? { settings: item.settings } : {}),
+              updatedAt: new Date(),
+            },
+          });
+      }
+    });
 
     const refreshed = await this.db.db
       .select()
@@ -289,19 +388,69 @@ export class BusinessService {
   }
 
   async registerDeviceSerial(businessId: string, dto: RegisterDeviceSerialDto) {
-    const [created] = await this.db.db
-      .insert(deviceSerials)
-      .values({
-        businessId,
-        variantId: dto.variantId,
-        serialNumber: dto.serialNumber?.trim() || null,
-        imei: dto.imei?.trim() || null,
-        warrantyMonths: dto.warrantyMonths ?? 0,
-        notes: dto.notes?.trim() || null,
-        status: "IN_STOCK",
-      })
-      .returning();
+    const serialNumber = dto.serialNumber?.trim() || null;
+    const imei = dto.imei?.trim() || null;
 
-    return created;
+    if (!serialNumber && !imei) {
+      throw new BadRequestException('Un numéro de série ou un IMEI est obligatoire');
+    }
+
+    if (imei && !/^\d{15}$/.test(imei)) {
+      throw new BadRequestException('Un IMEI doit contenir exactement 15 chiffres');
+    }
+
+    const [variant] = await this.db.db
+      .select({
+        id: variants.id,
+        hasSerial: variants.hasSerial,
+        hasImei: variants.hasImei,
+      })
+      .from(variants)
+      .innerJoin(products, eq(variants.productId, products.id))
+      .where(and(
+        eq(variants.id, dto.variantId),
+        eq(variants.businessId, businessId),
+        eq(products.businessId, businessId),
+      ))
+      .limit(1);
+
+    if (!variant) {
+      throw new NotFoundException('Variante introuvable pour cette entreprise');
+    }
+
+    if (serialNumber && !variant.hasSerial) {
+      throw new BadRequestException('Cette variante n’est pas configurée pour le suivi par numéro de série');
+    }
+    if (imei && !variant.hasImei) {
+      throw new BadRequestException('Cette variante n’est pas configurée pour le suivi par IMEI');
+    }
+    if (variant.hasSerial && !serialNumber) {
+      throw new BadRequestException('Le numéro de série est obligatoire pour cette variante');
+    }
+    if (variant.hasImei && !imei) {
+      throw new BadRequestException('L’IMEI est obligatoire pour cette variante');
+    }
+
+    try {
+      const [created] = await this.db.db
+        .insert(deviceSerials)
+        .values({
+          businessId,
+          variantId: variant.id,
+          serialNumber,
+          imei,
+          warrantyMonths: dto.warrantyMonths ?? 0,
+          notes: dto.notes?.trim() || null,
+          status: 'IN_STOCK',
+        })
+        .returning();
+
+      return created;
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+        throw new ConflictException('Ce numéro de série ou IMEI est déjà enregistré dans cette entreprise');
+      }
+      throw error;
+    }
   }
 }

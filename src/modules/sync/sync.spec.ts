@@ -80,6 +80,17 @@ describe('Offline-First Synchronization Engine (Part 7)', () => {
 
   describe('Offline Batch Ingestion (Push) & Idempotency', () => {
     it('ingests offline operations in strict dependency order (Customer -> Sale -> Payment)', async () => {
+      // The push endpoint first verifies that this device belongs to the active
+      // business and user. Keep this authorization query separate from the
+      // operation idempotency mocks below.
+      mockDb.db.select.mockReturnValueOnce({
+        from: () => ({
+          where: () => ({
+            limit: () => Promise.resolve([{ id: 'device-1' }]),
+          }),
+        }),
+      });
+
       // Mock idempotency checks (none existing)
       mockDb.db.select
         .mockReturnValueOnce({ from: () => ({ where: () => Promise.resolve([]) }) }) // customer idempotency check
@@ -95,7 +106,11 @@ describe('Offline-First Synchronization Engine (Part 7)', () => {
           from: () => ({
             innerJoin: () => ({
               where: () => ({
-                limit: () => Promise.resolve([{ id: 'var-1' }]),
+                limit: () => Promise.resolve([{
+                  id: 'var-1',
+                  sellingPrice: '5000',
+                  purchasePrice: '2500',
+                }]),
               }),
             }),
           }),
@@ -124,12 +139,6 @@ describe('Offline-First Synchronization Engine (Part 7)', () => {
         })
         // SaleItem insert
         .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([]) })
-        // Stock upsert decrement
-        .mockReturnValueOnce({
-          values: jest.fn().mockReturnValue({
-            onConflictDoUpdate: jest.fn().mockResolvedValue([]),
-          }),
-        })
         // Stock movement insert
         .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([]) })
         // Sale op log insert
@@ -137,12 +146,21 @@ describe('Offline-First Synchronization Engine (Part 7)', () => {
         // Payment op log insert
         .mockReturnValueOnce({ values: jest.fn().mockResolvedValue([]) });
 
-      // Mock device timestamp update
-      mockDb.db.update.mockReturnValue({
-        set: jest.fn().mockReturnValue({
-          where: jest.fn().mockResolvedValue([]),
-        }),
-      });
+      // The sale decrements stock with UPDATE ... WHERE ... RETURNING.
+      // The final UPDATE only refreshes the device sync timestamp.
+      mockDb.db.update
+        .mockReturnValueOnce({
+          set: jest.fn().mockReturnValue({
+            where: jest.fn().mockReturnValue({
+              returning: jest.fn().mockResolvedValue([{ variantId: 'var-1' }]),
+            }),
+          }),
+        })
+        .mockReturnValue({
+          set: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([]),
+          }),
+        });
 
       const pushPayload = {
         deviceId: 'device-1',
@@ -188,11 +206,20 @@ describe('Offline-First Synchronization Engine (Part 7)', () => {
     });
 
     it('returns cached COMMITTED response without duplicate writes when operation is replayed', async () => {
-      // Operation was already committed previously
-      mockDb.db.select.mockReturnValueOnce({
-        from: () => ({
-          where: () =>
-            Promise.resolve([
+      // The device authorization query runs before the idempotency lookup.
+      mockDb.db.select
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () => ({
+              limit: () => Promise.resolve([{ id: 'device-1' }]),
+            }),
+          }),
+        })
+        // Operation was already committed previously
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () =>
+              Promise.resolve([
               {
                 clientOperationId: 'op-already-committed',
                 status: 'COMMITTED',
