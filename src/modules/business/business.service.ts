@@ -12,7 +12,12 @@ import {
   businessMembers,
   businessModuleConfigurations,
   deviceSerials,
+  expenses,
+  payments,
   products,
+  purchases,
+  receivables,
+  sales,
   variants,
   users,
 } from "../../infrastructure/database/schema";
@@ -170,6 +175,31 @@ export class BusinessService {
     const updates: Partial<typeof businesses.$inferInsert> = {
       updatedAt: new Date(),
     };
+
+    if (
+      dto.currency !== undefined &&
+      dto.currency.trim().toUpperCase() !== existing.currency
+    ) {
+      const [salesRows, purchaseRows, paymentRows, receivableRows, expenseRows] = await Promise.all([
+        this.db.db.select({ id: sales.id }).from(sales).where(eq(sales.businessId, businessId)).limit(1),
+        this.db.db.select({ id: purchases.id }).from(purchases).where(eq(purchases.businessId, businessId)).limit(1),
+        this.db.db.select({ id: payments.id }).from(payments).where(eq(payments.businessId, businessId)).limit(1),
+        this.db.db.select({ id: receivables.id }).from(receivables).where(eq(receivables.businessId, businessId)).limit(1),
+        this.db.db.select({ id: expenses.id }).from(expenses).where(eq(expenses.businessId, businessId)).limit(1),
+      ]);
+
+      if (
+        salesRows.length > 0 ||
+        purchaseRows.length > 0 ||
+        paymentRows.length > 0 ||
+        receivableRows.length > 0 ||
+        expenseRows.length > 0
+      ) {
+        throw new BadRequestException(
+          "La devise ne peut plus être modifiée après la première opération commerciale ou financière. Les montants historiques doivent conserver leur devise d'origine.",
+        );
+      }
+    }
 
     if (dto.name !== undefined) updates.name = dto.name.trim();
     if (dto.currency !== undefined) updates.currency = dto.currency.trim().toUpperCase();
