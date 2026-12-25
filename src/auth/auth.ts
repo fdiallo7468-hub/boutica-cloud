@@ -240,9 +240,12 @@ export const auth = betterAuth({
  * against the database on every tenant resolution so removing a membership
  * revokes access even if an older session cookie remains valid.
  */
-export async function userHasBusinessMembership(userId: string, businessId: string): Promise<boolean> {
+export async function getBusinessMembershipRole(
+  userId: string,
+  businessId: string,
+): Promise<"OWNER" | "STAFF" | null> {
   const [membership] = await db
-    .select({ id: businessMembers.id })
+    .select({ role: businessMembers.role })
     .from(businessMembers)
     .where(and(
       eq(businessMembers.userId, userId),
@@ -250,5 +253,5 @@ export async function userHasBusinessMembership(userId: string, businessId: stri
     ))
     .limit(1);
 
-  return Boolean(membership);
+  return membership?.role ?? null;
 }
