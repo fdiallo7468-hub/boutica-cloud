@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { isIP } from 'node:net';
+import arcjet, { detectBot, shield, slidingWindow } from '@arcjet/node';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../config/env.schema';
 
@@ -24,7 +25,6 @@ export class ArcjetService implements OnModuleInit {
 
     if (key && key.trim()) {
       try {
-        const { default: arcjet, shield, detectBot, slidingWindow } = await (eval('import("@arcjet/node")') as Promise<any>);
         this.aj = arcjet({
           key: key.trim(),
           characteristics: ['ip.src'],
