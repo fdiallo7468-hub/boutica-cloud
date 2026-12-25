@@ -1,4 +1,4 @@
-import { Controller, Get, Header, Query, Res } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Header, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { and, desc, eq, gte, lte, ne, sql } from 'drizzle-orm';
 import type { Response } from 'express';
@@ -20,9 +20,7 @@ export class ReportsController {
   @ApiOperation({ summary: 'Indicateurs agrégés du tableau de bord (Chiffre d\'affaires, bénéfice, top produits)' })
   @Get('dashboard')
   async dashboard(@CurrentTenant() tenant: Tenant, @Query() query: DashboardQueryDto) {
-    const now = new Date();
-    const from = query.from ? new Date(query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
-    const to = query.to ? new Date(query.to) : now;
+    const { from, to } = resolveReportingPeriod(query);
     const businessId = tenant.businessId;
 
     const completedSalesInRange = and(
@@ -137,9 +135,7 @@ export class ReportsController {
     @Query() query: DashboardQueryDto,
     @Res() res: Response,
   ) {
-    const now = new Date();
-    const from = query.from ? new Date(query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
-    const to = query.to ? new Date(query.to) : now;
+    const { from, to } = resolveReportingPeriod(query);
     const buffer = await this.reportsService.exportSalesExcel(tenant.businessId, from, to);
 
     res.setHeader('Content-Disposition', `attachment; filename="ventes-${from.toISOString().slice(0, 10)}.xlsx"`);
@@ -165,9 +161,7 @@ export class ReportsController {
     @Query() query: DashboardQueryDto,
     @Res() res: Response,
   ) {
-    const now = new Date();
-    const from = query.from ? new Date(query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
-    const to = query.to ? new Date(query.to) : now;
+    const { from, to } = resolveReportingPeriod(query);
     const buffer = await this.reportsService.exportSalesPdf(tenant.businessId, from, to);
 
     res.setHeader('Content-Type', 'application/pdf');
@@ -190,4 +184,23 @@ export class ReportsController {
 
 function toMinorUnits(decimal: string, decimals = 2): number {
   return Math.round(Number(decimal) * 10 ** decimals);
+}
+
+/**
+ * Resolve and validate a report interval. Date-only end values are inclusive
+ * for the whole calendar day; timestamps retain their supplied precision.
+ */
+function resolveReportingPeriod(query: DashboardQueryDto, now = new Date()): { from: Date; to: Date } {
+  const from = query.from ? new Date(query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
+  const to = query.to ? new Date(query.to) : new Date(now);
+
+  if (query.to && /^\\d{4}-\\d{2}-\\d{2}$/.test(query.to)) {
+    to.setUTCHours(23, 59, 59, 999);
+  }
+
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) {
+    throw new BadRequestException('La période du rapport est invalide : la date de début doit précéder la date de fin.');
+  }
+
+  return { from, to };
 }
