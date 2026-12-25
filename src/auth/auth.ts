@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { bearer } from "better-auth/plugins";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { envSchema } from "../config/env.schema";
@@ -233,3 +233,22 @@ export const auth = betterAuth({
 
   plugins: [bearer()],
 });
+
+/**
+ * Verify that the authenticated user still has an active membership in the
+ * business selected by the current session. This is intentionally checked
+ * against the database on every tenant resolution so removing a membership
+ * revokes access even if an older session cookie remains valid.
+ */
+export async function userHasBusinessMembership(userId: string, businessId: string): Promise<boolean> {
+  const [membership] = await db
+    .select({ id: businessMembers.id })
+    .from(businessMembers)
+    .where(and(
+      eq(businessMembers.userId, userId),
+      eq(businessMembers.businessId, businessId),
+    ))
+    .limit(1);
+
+  return Boolean(membership);
+}
