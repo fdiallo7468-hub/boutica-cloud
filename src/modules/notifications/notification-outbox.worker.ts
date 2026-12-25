@@ -51,6 +51,12 @@ export class NotificationOutboxWorker implements OnModuleInit, OnModuleDestroy {
       return { processed: 0, succeeded: 0, failed: 0 };
     }
 
+    // Keep outbox records pending when no real provider is configured.
+    // A missing integration is not a successful delivery and should not burn retries.
+    if (!this.novuClient.isReady) {
+      return { processed: 0, succeeded: 0, failed: 0 };
+    }
+
     this.isProcessing = true;
     let succeeded = 0;
     let failed = 0;
