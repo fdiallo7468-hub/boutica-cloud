@@ -194,7 +194,7 @@ function resolveReportingPeriod(query: DashboardQueryDto, now = new Date()): { f
   const from = query.from ? new Date(query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
   const to = query.to ? new Date(query.to) : new Date(now);
 
-  if (query.to && /^\\d{4}-\\d{2}-\\d{2}$/.test(query.to)) {
+  if (query.to && /^\d{4}-\d{2}-\d{2}$/.test(query.to)) {
     to.setUTCHours(23, 59, 59, 999);
   }
 
