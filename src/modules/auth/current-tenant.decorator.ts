@@ -1,7 +1,7 @@
 import { createParamDecorator, ExecutionContext, UnauthorizedException } from "@nestjs/common";
 import { fromNodeHeaders } from "better-auth/node";
 import type { Request } from "express";
-import { auth } from "../../auth/auth";
+import { auth, userHasBusinessMembership } from "../../auth/auth";
 import { Tenant, UserRole } from "./tenant.type";
 
 /**
@@ -29,6 +29,14 @@ export const CurrentTenant = createParamDecorator(async (_data: unknown, ctx: Ex
     throw new UnauthorizedException({
       code: "BUSINESS_ONBOARDING_REQUIRED",
       message: "Aucune entreprise n'est rattachée à ce compte. Veuillez finaliser la création de votre entreprise.",
+    });
+  }
+
+  const hasMembership = await userHasBusinessMembership(user.id, user.businessId);
+  if (!hasMembership) {
+    throw new UnauthorizedException({
+      code: "BUSINESS_MEMBERSHIP_REQUIRED",
+      message: "Votre compte ne possède plus d'appartenance active à cette entreprise.",
     });
   }
 
