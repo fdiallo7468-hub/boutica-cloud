@@ -52,7 +52,7 @@ export class ReportsController {
         .where(and(eq(expenses.businessId, businessId), gte(expenses.createdAt, from), lte(expenses.createdAt, to))),
       this.db.db
         .select({
-          grossMargin: sql<string>`coalesce(sum((${saleItems.unitPrice} - coalesce(${saleItems.costAtSale}, ${variants.purchasePrice})) * ${saleItems.quantity}), 0)`,
+          grossMargin: sql<string>`coalesce(sum(((${saleItems.unitPrice} - coalesce(${saleItems.costAtSale}, ${variants.purchasePrice})) * ${saleItems.quantity}) - case when ${sales.subtotal} > 0 then (${sales.discount} * ((${saleItems.unitPrice} * ${saleItems.quantity}) / nullif(${sales.subtotal}, 0))) else 0 end), 0)`,
         })
         .from(saleItems)
         .innerJoin(sales, eq(saleItems.saleId, sales.id))
