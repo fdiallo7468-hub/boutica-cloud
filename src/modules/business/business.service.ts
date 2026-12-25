@@ -154,7 +154,7 @@ export class BusinessService {
           eq(businessModuleConfigurations.isEnabled, true),
         ));
 
-      const moduleByCode = new Map(BUSINESS_MODULES.map((definition) => [definition.code, definition]));
+      const moduleByCode = new Map(BUSINESS_MODULES.map((definition) => [definition.code, definition] as const));
       const incompatibleModules = enabledModules
         .filter((row) => {
           const definition = moduleByCode.get(row.module);
@@ -309,7 +309,7 @@ export class BusinessService {
       throw new NotFoundException("Entreprise introuvable");
     }
 
-    const moduleByCode = new Map(BUSINESS_MODULES.map((definition) => [definition.code, definition]));
+    const moduleByCode = new Map(BUSINESS_MODULES.map((definition) => [definition.code, definition] as const));
     const submittedCodes = modules.map((item) => item.module);
     if (new Set(submittedCodes).size !== submittedCodes.length) {
       throw new BadRequestException("Un même module ne peut pas apparaître plusieurs fois dans la requête");
