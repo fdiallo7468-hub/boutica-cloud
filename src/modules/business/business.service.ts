@@ -223,41 +223,58 @@ export class BusinessService {
     const [business] = await this.db.db
       .select()
       .from(businesses)
-      .where(eq(businesses.id, businessId));
+      .where(eq(businesses.id, businessId))
+      .limit(1);
 
     if (!business) {
       throw new NotFoundException("Entreprise introuvable");
     }
 
-    for (const item of modules) {
-      const [existing] = await this.db.db
-        .select()
-        .from(businessModuleConfigurations)
-        .where(
-          and(
-            eq(businessModuleConfigurations.businessId, businessId),
-            eq(businessModuleConfigurations.module, item.module),
-          ),
-        );
+    const moduleByCode = new Map(BUSINESS_MODULES.map((definition) => [definition.code, definition]));
+    const submittedCodes = modules.map((item) => item.module);
+    if (new Set(submittedCodes).size !== submittedCodes.length) {
+      throw new BadRequestException("Un même module ne peut pas apparaître plusieurs fois dans la requête");
+    }
 
-      if (existing) {
-        await this.db.db
-          .update(businessModuleConfigurations)
-          .set({
-            isEnabled: item.isEnabled,
-            settings: item.settings ?? existing.settings,
-            updatedAt: new Date(),
-          })
-          .where(eq(businessModuleConfigurations.id, existing.id));
-      } else {
-        await this.db.db.insert(businessModuleConfigurations).values({
-          businessId,
-          module: item.module,
-          isEnabled: item.isEnabled,
-          settings: item.settings ?? {},
-        });
+    for (const item of modules) {
+      const definition = moduleByCode.get(item.module);
+      if (!definition) {
+        throw new BadRequestException(`Module inconnu : ${item.module}`);
+      }
+      if (
+        item.isEnabled &&
+        definition.sectorCompatibility !== "ALL" &&
+        !definition.sectorCompatibility.includes(business.sector as BusinessSectorType)
+      ) {
+        throw new BadRequestException(`Le module ${item.module} n'est pas compatible avec le secteur ${business.sector}`);
       }
     }
+
+    // Apply the whole configuration atomically. The composite unique index is
+    // the conflict target, so concurrent updates cannot create duplicate rows.
+    await this.db.db.transaction(async (tx) => {
+      for (const item of modules) {
+        await tx
+          .insert(businessModuleConfigurations)
+          .values({
+            businessId,
+            module: item.module,
+            isEnabled: item.isEnabled,
+            settings: item.settings ?? {},
+          })
+          .onConflictDoUpdate({
+            target: [
+              businessModuleConfigurations.businessId,
+              businessModuleConfigurations.module,
+            ],
+            set: {
+              isEnabled: item.isEnabled,
+              settings: item.settings ?? {},
+              updatedAt: new Date(),
+            },
+          });
+      }
+    });
 
     const refreshed = await this.db.db
       .select()
