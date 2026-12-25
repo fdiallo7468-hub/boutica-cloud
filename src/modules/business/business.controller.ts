@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -25,6 +26,12 @@ import {
 @Controller("api/v1/business")
 export class BusinessController {
   constructor(private readonly businessService: BusinessService) {}
+
+  private assertOwner(tenant: Tenant): void {
+    if (tenant.role !== 'OWNER') {
+      throw new ForbiddenException('Seul le propriétaire de l’entreprise peut modifier sa configuration');
+    }
+  }
 
   /**
    * Retourne la taxonomie commerciale complète (Secteurs, Activités et Modules disponibles).
@@ -52,6 +59,7 @@ export class BusinessController {
     @CurrentTenant() tenant: Tenant,
     @Body() dto: UpdateBusinessProfileDto,
   ) {
+    this.assertOwner(tenant);
     return this.businessService.updateBusinessProfile(tenant.businessId, dto);
   }
 
@@ -65,6 +73,7 @@ export class BusinessController {
     @CurrentTenant() tenant: Tenant,
     @Body() dto: UpdateActivitiesDto,
   ) {
+    this.assertOwner(tenant);
     return this.businessService.updateBusinessActivities(tenant.businessId, dto.activities);
   }
 
@@ -77,6 +86,7 @@ export class BusinessController {
     @CurrentTenant() tenant: Tenant,
     @Body() dto: UpdateModulesDto,
   ) {
+    this.assertOwner(tenant);
     return this.businessService.updateBusinessModules(tenant.businessId, dto.modules);
   }
 
