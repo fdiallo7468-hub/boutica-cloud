@@ -35,6 +35,8 @@ export class ReportsService {
         saleId: sales.id,
         createdAt: sales.createdAt,
         total: sales.total,
+        subtotal: sales.subtotal,
+        discount: sales.discount,
         status: sales.status,
         productName: products.name,
         variantName: variants.name,
@@ -72,7 +74,8 @@ export class ReportsService {
       { header: 'SKU', key: 'sku', width: 15 },
       { header: 'Quantité', key: 'qty', width: 12 },
       { header: 'Prix Unitaire', key: 'unitPrice', width: 15 },
-      { header: 'Total Ligne', key: 'lineTotal', width: 15 },
+      { header: 'Remise répartie', key: 'discount', width: 16 },
+      { header: 'Total net ligne', key: 'lineTotal', width: 17 },
     ];
 
     sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -84,7 +87,13 @@ export class ReportsService {
 
     let totalGlobal = 0;
     for (const r of rows) {
-      const lineTotal = Number(r.unitPrice) * r.quantity;
+      const grossLineTotal = Number(r.unitPrice) * r.quantity;
+      const subtotal = Number(r.subtotal);
+      const saleDiscount = Number(r.discount);
+      const allocatedDiscount = subtotal > 0
+        ? Math.round((saleDiscount * grossLineTotal / subtotal) * 100) / 100
+        : 0;
+      const lineTotal = Math.max(0, grossLineTotal - allocatedDiscount);
       totalGlobal += lineTotal;
       sheet.addRow({
         saleId: r.saleId,
@@ -94,6 +103,7 @@ export class ReportsService {
         sku: r.sku,
         qty: r.quantity,
         unitPrice: Number(r.unitPrice),
+        discount: allocatedDiscount,
         lineTotal,
       });
     }
