@@ -47,12 +47,12 @@ export class NovuClientService {
     deduplicationKey: string,
   ): Promise<{ success: boolean; transactionId?: string; error?: string }> {
     if (!this.isConfigured || !this.novu) {
-      this.logger.debug(
-        `[Novu Pass-Through] Déclenchement simulé de l'événement '${workflowId}' pour destinataire '${recipientId}' (clé: ${deduplicationKey})`,
+      this.logger.warn(
+        `Notification '${workflowId}' non envoyée : le client Novu n'est pas configuré (destinataire: ${recipientId}).`,
       );
       return {
-        success: true,
-        transactionId: `mock-tx-${Date.now()}-${deduplicationKey}`,
+        success: false,
+        error: 'Novu is not configured; notification remains pending until delivery is available',
       };
     }
 
