@@ -80,6 +80,17 @@ describe('Offline-First Synchronization Engine (Part 7)', () => {
 
   describe('Offline Batch Ingestion (Push) & Idempotency', () => {
     it('ingests offline operations in strict dependency order (Customer -> Sale -> Payment)', async () => {
+      // The push endpoint first verifies that this device belongs to the active
+      // business and user. Keep this authorization query separate from the
+      // operation idempotency mocks below.
+      mockDb.db.select.mockReturnValueOnce({
+        from: () => ({
+          where: () => ({
+            limit: () => Promise.resolve([{ id: 'device-1' }]),
+          }),
+        }),
+      });
+
       // Mock idempotency checks (none existing)
       mockDb.db.select
         .mockReturnValueOnce({ from: () => ({ where: () => Promise.resolve([]) }) }) // customer idempotency check
@@ -188,11 +199,20 @@ describe('Offline-First Synchronization Engine (Part 7)', () => {
     });
 
     it('returns cached COMMITTED response without duplicate writes when operation is replayed', async () => {
-      // Operation was already committed previously
-      mockDb.db.select.mockReturnValueOnce({
-        from: () => ({
-          where: () =>
-            Promise.resolve([
+      // The device authorization query runs before the idempotency lookup.
+      mockDb.db.select
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () => ({
+              limit: () => Promise.resolve([{ id: 'device-1' }]),
+            }),
+          }),
+        })
+        // Operation was already committed previously
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () =>
+              Promise.resolve([
               {
                 clientOperationId: 'op-already-committed',
                 status: 'COMMITTED',
