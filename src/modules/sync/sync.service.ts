@@ -3,11 +3,16 @@ import { and, eq, gte, gt, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../../infrastructure/database/database';
 import {
   customers,
+  deviceSerials,
   expenses,
   offlineOperationsLog,
   payments,
   products,
+  purchaseItems,
+  purchases,
   receivables,
+  returnItems,
+  returns,
   saleItems,
   sales,
   stock,
@@ -138,6 +143,9 @@ export class SyncService {
     const [
       customersList,
       suppliersList,
+      purchasesList,
+      returnsList,
+      deviceSerialsList,
       productsList,
       variantsList,
       salesList,
@@ -145,9 +153,13 @@ export class SyncService {
       paymentsList,
       expensesList,
       stockList,
+      stockMovementsList,
     ] = await Promise.all([
       this.db.db.select().from(customers).where(filterByDate(customers.createdAt, customers.updatedAt)),
       this.db.db.select().from(suppliers).where(filterByDate(suppliers.createdAt, suppliers.updatedAt)),
+      this.db.db.select().from(purchases).where(filterByDate(purchases.createdAt)),
+      this.db.db.select().from(returns).where(filterByDate(returns.createdAt)),
+      this.db.db.select().from(deviceSerials).where(filterByDate(deviceSerials.createdAt, deviceSerials.updatedAt)),
       this.db.db.select().from(products).where(filterByDate(products.createdAt, products.updatedAt)),
       this.db.db
         .select({
@@ -191,6 +203,7 @@ export class SyncService {
             ? and(eq(stock.businessId, tenant.businessId), gt(stock.updatedAt, sinceDate))
             : eq(stock.businessId, tenant.businessId),
         ),
+      this.db.db.select().from(stockMovements).where(filterByDate(stockMovements.createdAt)),
     ]);
 
     // Récupérer les sale_items associés aux ventes récupérées
@@ -207,11 +220,36 @@ export class SyncService {
         );
     }
 
+    const purchaseItemsList = purchasesList.length > 0
+      ? await this.db.db
+          .select()
+          .from(purchaseItems)
+          .where(sql`${purchaseItems.purchaseId} IN (${sql.join(
+            purchasesList.map((purchase) => sql`${purchase.id}::uuid`),
+            sql`, `,
+          )})`)
+      : [];
+
+    const returnItemsList = returnsList.length > 0
+      ? await this.db.db
+          .select()
+          .from(returnItems)
+          .where(sql`${returnItems.returnId} IN (${sql.join(
+            returnsList.map((returned) => sql`${returned.id}::uuid`),
+            sql`, `,
+          )})`)
+      : [];
+
     return {
       serverTimestamp: serverTimestamp.toISOString(),
       deltas: {
         customers: customersList,
         suppliers: suppliersList,
+        purchases: purchasesList,
+        purchaseItems: purchaseItemsList,
+        returns: returnsList,
+        returnItems: returnItemsList,
+        deviceSerials: deviceSerialsList,
         products: productsList,
         variants: variantsList,
         sales: salesList,
@@ -220,6 +258,7 @@ export class SyncService {
         payments: paymentsList,
         expenses: expensesList,
         stock: stockList,
+        stockMovements: stockMovementsList,
       },
     };
   }
