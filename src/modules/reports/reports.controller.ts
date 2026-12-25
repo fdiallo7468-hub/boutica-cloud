@@ -66,7 +66,12 @@ export class ReportsController {
       this.db.db
         .select({ id: sales.id, total: sales.total, customerId: sales.customerId, createdAt: sales.createdAt })
         .from(sales)
-        .where(and(eq(sales.businessId, businessId), eq(sales.status, 'COMPLETED')))
+        .where(and(
+          eq(sales.businessId, businessId),
+          eq(sales.status, 'COMPLETED'),
+          gte(sales.createdAt, from),
+          lte(sales.createdAt, to),
+        ))
         .orderBy(desc(sales.createdAt))
         .limit(10),
       this.db.db
