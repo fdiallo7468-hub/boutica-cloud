@@ -122,6 +122,51 @@ export class BusinessService {
       throw new NotFoundException("Entreprise introuvable");
     }
 
+    if (dto.sector !== undefined && dto.sector !== existing.sector) {
+      const activeActivities = await this.db.db
+        .select({ activity: businessActivities.activity })
+        .from(businessActivities)
+        .where(and(
+          eq(businessActivities.businessId, businessId),
+          eq(businessActivities.isActive, true),
+        ));
+
+      const activityValidation = validateActivitiesForSector(
+        dto.sector,
+        activeActivities.map((row) => row.activity),
+      );
+      if (!activityValidation.valid) {
+        throw new BadRequestException(
+          `Le changement de secteur rendrait ces activités incompatibles : ${activityValidation.invalidCodes.join(", ")}. Désactivez-les avant de changer de secteur.`,
+        );
+      }
+
+      const enabledModules = await this.db.db
+        .select({ module: businessModuleConfigurations.module })
+        .from(businessModuleConfigurations)
+        .where(and(
+          eq(businessModuleConfigurations.businessId, businessId),
+          eq(businessModuleConfigurations.isEnabled, true),
+        ));
+
+      const moduleByCode = new Map(BUSINESS_MODULES.map((definition) => [definition.code, definition]));
+      const incompatibleModules = enabledModules
+        .filter((row) => {
+          const definition = moduleByCode.get(row.module);
+          return !definition || (
+            definition.sectorCompatibility !== "ALL" &&
+            !definition.sectorCompatibility.includes(dto.sector!)
+          );
+        })
+        .map((row) => row.module);
+
+      if (incompatibleModules.length > 0) {
+        throw new BadRequestException(
+          `Le changement de secteur rendrait ces modules incompatibles : ${incompatibleModules.join(", ")}. Désactivez-les avant de changer de secteur.`,
+        );
+      }
+    }
+
     const updates: Partial<typeof businesses.$inferInsert> = {
       updatedAt: new Date(),
     };
@@ -158,6 +203,10 @@ export class BusinessService {
     }
 
     const sector = (business.sector as BusinessSectorType) || BUSINESS_SECTORS.QUINCAILLERIE;
+
+    if (new Set(selectedActivities).size !== selectedActivities.length) {
+      throw new BadRequestException("Une activité ne peut apparaître qu'une seule fois dans la requête");
+    }
 
     // Validation de compatibilité avec le secteur de l'entreprise
     const validation = validateActivitiesForSector(sector, selectedActivities);
@@ -269,7 +318,7 @@ export class BusinessService {
             ],
             set: {
               isEnabled: item.isEnabled,
-              settings: item.settings ?? {},
+              ...(item.settings !== undefined ? { settings: item.settings } : {}),
               updatedAt: new Date(),
             },
           });
