@@ -35,6 +35,6 @@ export const CurrentTenant = createParamDecorator(async (_data: unknown, ctx: Ex
   return {
     userId: user.id,
     businessId: user.businessId,
-    role: user.role ?? "OWNER",
+    role: user.role ?? "STAFF",
   };
 });
