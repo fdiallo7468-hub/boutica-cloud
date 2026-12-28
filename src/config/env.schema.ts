@@ -173,9 +173,9 @@ const rawEnvSchema = z.object({
   NOVU_WORKFLOW_SALE_COMPLETED: z.string().optional(),
   NOVU_WORKFLOW_INVENTORY_LOW_STOCK: z.string().optional(),
   NOVU_WORKFLOW_INVENTORY_OUT_OF_STOCK: z.string().optional(),
-  // Resend & Transactional Email
-  RESEND_API_KEY: z.string().optional(),
-  EMAIL_FROM: z.string().default('Boutica Cloud <notifications@boutica.cloud>'),
+  // Brevo transactional email
+  BREVO_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().optional(),
   RESET_PASSWORD_URL: z.string().url().optional(),
 
   // Puppeteer & PDF Generation
