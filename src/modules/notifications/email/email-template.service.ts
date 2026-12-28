@@ -42,7 +42,7 @@ const layout = `
 <!-- Emplacement réservé au logo officiel Boutica ; aucun visuel provisoire n'est injecté. -->
 <mj-text align="center" color="#172033" font-size="23px" font-weight="700">Boutica</mj-text>
 </mj-column></mj-section>
-<mj-section background-color="#ffffff" border-radius="12px" padding="28px 24px"><mj-column>
+<mj-section background-color="#ffffff" padding="28px 24px"><mj-column>
 <mj-text color="#64748b" font-size="12px" padding-bottom="8px">{{preheader}}</mj-text>
 <mj-text color="#172033" font-size="23px" font-weight="700" line-height="1.3">{{title}}</mj-text>
 <mj-text padding-top="12px">Hello {{recipientName}},</mj-text>
