@@ -3,7 +3,7 @@ import { renderTransactionalEmail } from './email-template.service';
 describe('renderTransactionalEmail', () => {
   it('renders a password-reset email and plain-text alternative', () => {
     const email = renderTransactionalEmail('password-reset', { recipientName: 'Awa', actionUrl: 'https://app.example.com/reset?token=abc123' });
-    expect(email.subject).toBe('Réinitialisation du mot de passe');
+    expect(email.subject).toBe('Reset your password');
     expect(email.html).toContain('Boutica');
     expect(email.html).toContain('Awa');
     expect(email.html).toContain('https://app.example.com/reset?token&#x3D;abc123');
@@ -18,6 +18,6 @@ describe('renderTransactionalEmail', () => {
     const email = renderTransactionalEmail('welcome');
     expect(email.html).toContain('Boutica');
     expect(email.html).not.toContain('data:image');
-    expect(email.text).toContain('Bienvenue sur Boutica');
+    expect(email.text).toContain('Welcome to Boutica');
   });
 });
