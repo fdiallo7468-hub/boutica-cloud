@@ -130,7 +130,7 @@ in the same way.
 with the account email and the hosted reset-page URL. Better Auth emails a
 single-use link that expires after one hour. The page at `/reset-password`
 submits the new password to `POST /api/auth/reset-password`; the new password
-must contain at least 10 characters. Configure `RESEND_API_KEY` and a verified
+must contain at least 10 characters. Configure `BREVO_API_KEY` and a verified
 `EMAIL_FROM` address in the production environment for email delivery. Keep
 `RESET_PASSWORD_URL` pointed at the backend's `/reset-password` page.
 
