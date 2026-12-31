@@ -28,6 +28,7 @@
     "@nestjs/schematics": "11.0.7",
     "@nestjs/swagger": "11.2.0",
     "@nestjs/throttler": "6.4.0",
+    "@novu/api": "^3.19.1",
     "@thallesp/nestjs-better-auth": "1.0.0",
     "@types/express": "5.0.3",
     "@types/multer": "^2.3.0",
@@ -39,14 +40,15 @@
     "drizzle-orm": "0.44.5",
     "exceljs": "^4.4.0",
     "express": "5.0.0",
+    "handlebars": "^4.7.8",
     "helmet": "8.0.0",
+    "mjml": "^4.15.3",
     "pg": "8.16.3",
     "puppeteer": "^25.14.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "typescript": "5.9.2",
-    "zod": "4.0.17",
-    "@novu/api": "^3.19.1"
+    "zod": "4.0.17"
   },
   "devDependencies": {
     "@nestjs/testing": "11.1.0",
@@ -62,11 +64,19 @@
     "ts-node": "10.9.2"
   },
   "jest": {
-    "moduleFileExtensions": ["js", "json", "ts"],
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
     "rootDir": ".",
     "testRegex": "src/.*\\.spec\\.ts$",
-    "transform": {"^.+\\.(t|j)s$": "ts-jest"},
-    "collectCoverageFrom": ["src/**/*.(t|j)s"],
+    "transform": {
+      "^.+\\.(t|j)s$": "ts-jest"
+    },
+    "collectCoverageFrom": [
+      "src/**/*.(t|j)s"
+    ],
     "coverageDirectory": "./coverage",
     "testEnvironment": "node"
   }
